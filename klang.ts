@@ -37,6 +37,50 @@ namespace NachtKlang {
     let trittMetallRennen: Buffer
     let akkordTief: Buffer
     let akkordHoch: Buffer
+    // Klänge, die der Mixer bekommen hat und die vielleicht noch laufen, mit der Zeit (control.millis()), zu der
+    // jeder vorbei ist.
+    let laufende: Buffer[] = []
+    let laufendeEndenMs: number[] = []
+    // Nummer des Aufräumlaufs im Speicher, bei dem die Notbremse zuletzt gegriffen hat.
+    let letzterBremsLauf = -1
+
+    // Hält den ganzen Mixer an. Nur die Notbremse in sende darf das (und der Simulator): Direkt danach hat der Mixer
+    // nichts zu spielen und gibt der Tonausgabe einen leeren Block. Dann kann die Tonausgabe bis zum nächsten Neustart
+    // stehen bleiben, jeder weitere Klang bleibt im Speicher, und wenn der voll ist, stürzt das Spiel ab.
+    //% shim=music::stopPlaying
+    function halteMixerAn(): void { }
+
+    // Speicherbericht der Konsole: Zahl der Aufräumläufe (Byte 0), Größe (Byte 8) und freie Bytes (Byte 12) des
+    // Speichers. Im Simulator gibt es keinen Bericht (null).
+    //% shim=pxt::getGCStats
+    function speicherBericht(): Buffer { return null }
+
+    // Vergisst die Klänge, die vorbei sind, damit ihr Speicher wieder frei wird.
+    function vergissAlte(jetztMs: number) {
+        for (let i = laufende.length - 1; i >= 0; i--) if (laufendeEndenMs[i] <= jetztMs) {
+            laufende.removeAt(i)
+            laufendeEndenMs.removeAt(i)
+        }
+    }
+    // Gibt dem Mixer einen Klang. Der Mixer liest ihn, während er läuft, und stoppe() schreibt hinein: Ein Klang, der
+    // wieder gebraucht wird, muss als Kopie (slice) gesendet werden. Notbremse: Ist weniger als 1/8 des Speichers frei,
+    // werden alle alten Klänge weggeworfen (höchstens einmal je Aufräumlauf des Speichers).
+    function sende(klang: Buffer) {
+        let jetztMs = control.millis()
+        vergissAlte(jetztMs)
+        let bericht = speicherBericht()
+        if (bericht && bericht.getNumber(NumberFormat.UInt32LE, 12) * 8
+            < bericht.getNumber(NumberFormat.UInt32LE, 8)) {
+            let aufraeumLauf = bericht.getNumber(NumberFormat.UInt32LE, 0)
+            if (aufraeumLauf != letzterBremsLauf) { letzterBremsLauf = aufraeumLauf; halteMixerAn() }
+        }
+        let endeMs = jetztMs + 50
+        for (let versatz = 0; versatz < klang.length; versatz += 12)
+            endeMs += klang.getNumber(NumberFormat.UInt16LE, versatz + 4)
+        laufende.push(klang)
+        laufendeEndenMs.push(endeMs)
+        music.playInstructions(0, klang)
+    }
 
     function schreibeSegment(puffer: Buffer, versatz: number, welle: number, dauerMs: number,
         vonHz: number, bisHz: number, vonLautstaerke: number, bisLautstaerke: number) {
@@ -224,14 +268,14 @@ namespace NachtKlang {
         if (jetztMs >= naechsteAtmosphaereMs) {
             let raumart = Nacht.raeume[Nacht.raum].art
             let nr = (raumart + atmosphaerenNr++) % atmosphaeren.length
-            music.playInstructions(0, atmosphaeren[nr])
+            sende(atmosphaeren[nr].slice(0))
             naechsteAtmosphaereMs = jetztMs + 7200 + (raumart % 3) * 900
         }
         // Brummi summt sein Motiv, wenn er nah ist; schneller, solange er der Figur hinterherfährt.
         if (Nacht.piepAbstand <= 12 && Nacht.brummi.verhalten != Nacht.Verhalten.Ladestation
             && jetztMs >= naechstesSummenMs) {
             let eifrig = Nacht.brummi.verhalten == Nacht.Verhalten.Hinterher
-            music.playInstructions(0, summen[eifrig ? 1 : 0])
+            sende(summen[eifrig ? 1 : 0].slice(0))
             naechstesSummenMs = jetztMs + (eifrig ? 2100 : 4200)
         }
     }
@@ -296,8 +340,19 @@ namespace NachtKlang {
         // Die Musik entsteht Abschnitt für Abschnitt, während das Intro läuft.
     }
 
+    // Macht jeden laufenden Klang still, ohne den Mixer anzuhalten: Welle 0 ist Stille, und mit 1 ms Länge sind die
+    // weiteren Schritte sofort vorbei. Der Simulator spielt eine Kopie des Klangs; dort (kein Speicherbericht) wird
+    // der Mixer angehalten.
     function stoppe() {
-        music.stopAllSounds()
+        if (!speicherBericht()) halteMixerAn()
+        while (laufende.length > 0) {
+            let klang = laufende.pop()
+            laufendeEndenMs.pop()
+            for (let versatz = 0; versatz < klang.length; versatz += 12) {
+                klang.setUint8(versatz, 0)
+                klang.setNumber(NumberFormat.UInt16LE, versatz + 4, 1)
+            }
+        }
         besetztBisMs = 0; vorrang = 0
     }
     function spiele(nr: number, neuerVorrang: number, jetztMs: number) {
@@ -311,14 +366,15 @@ namespace NachtKlang {
             if(boden==3) puffer=nr==11 ? trittWasserRennen : trittWasser
             if(boden==2) puffer=nr==11 ? trittMetallRennen : trittMetall
         }
-        music.playInstructions(0, puffer)
+        sende(puffer.slice(0))
         if(nr==24) {
-            music.playInstructions(0,akkordTief)
-            music.playInstructions(0,akkordHoch)
+            sende(akkordTief.slice(0))
+            sende(akkordHoch.slice(0))
         }
         besetztBisMs = jetztMs + ((nr==11 || nr==20) ? 190 : laengenMs[nr]); vorrang = neuerVorrang
     }
     export function aktualisiere(jetztMs: number) {
+        vergissAlte(control.millis())
         let letztesAlterMs = vorherAlterMs
         let zustandGeaendert = vorherZustand != Nacht.zustand || Nacht.alterMs < letztesAlterMs
         vorherZustand = Nacht.zustand; vorherAlterMs = Nacht.alterMs
@@ -345,9 +401,9 @@ namespace NachtKlang {
                 let nr=musikNr++
                 if(Nacht.alterMs-musikZeitenMs[nr]<150) {
                     if(fertigerAbschnitt!=nr) komponiere(nr)
-                    // Der Mischer hält jeden Puffer fest, solange er spielt; musik darf schon zum
-                    // nächsten Abschnitt weitergehen.
-                    for(let stimme=0;stimme<5;stimme++) music.playInstructions(0,musik[stimme])
+                    // Der Mixer behält jeden Puffer, solange er spielt; musik geht zum nächsten Abschnitt weiter, darum
+                    // ist keine Kopie nötig.
+                    for(let stimme=0;stimme<5;stimme++) sende(musik[stimme])
                     musik=[]; fertigerAbschnitt=-1
                 }
             }

@@ -153,10 +153,11 @@ namespace Nacht {
     let atmosphaereMs = 0
     let aDruckMs = 0
     let bDruckMs = 0
-    // 12 Räume mit je 300 Kacheln; gemeinsame Puffer mit 16-Bit-Zahlen sparen Speicher, weil nicht tausende
-    // Einzelzahlen angelegt werden.
+    // 12 Räume mit je 300 Kacheln; gemeinsame Puffer sparen Speicher, weil nicht tausende Einzelzahlen angelegt werden.
+    // warteschlange enthält Kachelnummern bis 3599 (je zwei Bytes). Eine Entfernung ist nie größer als 13, weil niemand
+    // weiter als 12 Kacheln hört; dafür reicht ein Byte.
     let warteschlange = control.createBuffer(7200)
-    let abstaende = control.createBuffer(7200)
+    let abstaende = control.createBuffer(3600)
     let wegAbstaende = control.createBuffer(600)
     let wegWarteschlange = control.createBuffer(600)
     let wegGrubenKachelNr = -1
@@ -289,20 +290,20 @@ namespace Nacht {
         abstaende.fill(0)
         let startFeld=9+7*20,leseStelle=0,schreibStelle=1
         warteschlange.setNumber(NumberFormat.UInt16LE,0,startFeld)
-        abstaende.setNumber(NumberFormat.UInt16LE,startFeld*2,1)
+        abstaende.setUint8(startFeld,1)
         while(leseStelle<schreibStelle) {
             let feld=warteschlange.getNumber(NumberFormat.UInt16LE,leseStelle++*2)
             for(let richtung=0;richtung<4;richtung++) {
                 let nachbarFeld=nachbar(feld,richtung)
-                if(nachbarFeld>=0 && abstaende.getNumber(NumberFormat.UInt16LE,nachbarFeld*2)==0) {
-                    abstaende.setNumber(NumberFormat.UInt16LE,nachbarFeld*2,1)
+                if(nachbarFeld>=0 && abstaende.getUint8(nachbarFeld)==0) {
+                    abstaende.setUint8(nachbarFeld,1)
                     warteschlange.setNumber(NumberFormat.UInt16LE,schreibStelle++*2,nachbarFeld)
                 }
             }
         }
         for(let raumNr=0;raumNr<12;raumNr++)for(let kachelNr=0;kachelNr<300;kachelNr++) {
             if(raeume[raumNr].kacheln.getUint8(kachelNr)!=1
-                && abstaende.getNumber(NumberFormat.UInt16LE,(raumNr*300+kachelNr)*2)==0)
+                && abstaende.getUint8(raumNr*300+kachelNr)==0)
                 return false
         }
         let sicherungsRaeume=control.createBuffer(12),sicherungen=0,batterien=0
@@ -407,16 +408,16 @@ namespace Nacht {
         let zielFeld = andererRaum*300+Math.floor(andererY/8)*20+Math.floor(andererX/8)
         abstaende.fill(0)
         let leseStelle=0,schreibStelle=1; warteschlange.setNumber(NumberFormat.UInt16LE,0,startFeld)
-        abstaende.setNumber(NumberFormat.UInt16LE,startFeld*2,1)
+        abstaende.setUint8(startFeld,1)
         while (leseStelle<schreibStelle) {
             let feld=warteschlange.getNumber(NumberFormat.UInt16LE,leseStelle++*2),
-                wert=abstaende.getNumber(NumberFormat.UInt16LE,feld*2)
+                wert=abstaende.getUint8(feld)
             if (feld==zielFeld) return wert-1
             if (wert>grenze) continue
             for (let richtung=0;richtung<4;richtung++) {
                 let naechstes=nachbar(feld,richtung)
-                if (naechstes>=0 && abstaende.getNumber(NumberFormat.UInt16LE,naechstes*2)==0) {
-                    abstaende.setNumber(NumberFormat.UInt16LE,naechstes*2,wert+1)
+                if (naechstes>=0 && abstaende.getUint8(naechstes)==0) {
+                    abstaende.setUint8(naechstes,wert+1)
                     warteschlange.setNumber(NumberFormat.UInt16LE,schreibStelle++*2,naechstes)
                 }
             }
