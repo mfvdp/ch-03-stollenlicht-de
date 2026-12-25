@@ -42,7 +42,7 @@ namespace NachtKlang {
     let laufende: Buffer[] = []
     let laufendeEndenMs: number[] = []
     // Nummer des Aufräumlaufs im Speicher, bei dem die Notbremse zuletzt gegriffen hat.
-    let letzterBremsLauf = -1
+    let letzterBremsLauf = 0
 
     // Hält den ganzen Mixer an. Nur die Notbremse in sende darf das (und der Simulator): Direkt danach hat der Mixer
     // nichts zu spielen und gibt der Tonausgabe einen leeren Block. Dann kann die Tonausgabe bis zum nächsten Neustart
